@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>测试文章标题 - 示例站点</title>
+  <meta property="og:title" content="测试文章标题" />
+  <meta name="author" content="张三" />
+  <meta property="article:published_time" content="2025-03-08T10:00:00+08:00" />
+  <meta property="og:site_name" content="示例站点" />
+  <meta name="description" content="这是一篇用于测试的示例文章" />
+</head>
+<body>
+  <header class="site-header">
+    <nav><a href="/">首页</a> | <a href="/about">关于</a></nav>
+  </header>
+  <div class="layout">
+    <main>
+      <article class="post-content">
+        <h1>测试文章标题</h1>
+        <div class="post-meta">发布于 2025-03-08</div>
+        <p>这是第一段正文，包含<strong>加粗文字</strong>、<em>斜体文字</em>、<a href="/relative-link">相对链接</a>以及 <code>inline code</code>。为了通过评分阈值，这一段需要足够长，所以再补充一些内容，让段落文本超过二十五个字符。</p>
+        <h2>二级标题：列表与代码</h2>
+        <p>下面是一个无序列表和一个有序列表：</p>
+        <ul>
+          <li>第一项 <b>内容</b></li>
+          <li>第二项
+            <ul>
+              <li>嵌套子项 A</li>
+              <li>嵌套子项 B</li>
+            </ul>
+          </li>
+          <li>第三项</li>
+        </ul>
+        <ol>
+          <li>步骤一</li>
+          <li>步骤二</li>
+        </ol>
+        <pre><code class="language-js">function hello(name) {
+  // 注释：保留缩进与空行
+  return `Hello, ${name}!`;
+}</code></pre>
+        <blockquote>
+          <p>这是一段引用文字，<br>中间有换行。</p>
+        </blockquote>
+        <h2>表格与图片</h2>
+        <table>
+          <thead><tr><th>名称</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>Obsidian</td><td>本地知识库 | 支持 Markdown</td></tr>
+            <tr><td>Chrome</td><td>浏览器</td></tr>
+          </tbody>
+        </table>
+        <figure>
+          <img src="images/demo.png" alt="示例图片" data-src="images/lazy.png" />
+          <figcaption>图注：这是图片说明</figcaption>
+        </figure>
+        <p>结尾段落，包含一个自动链接 <a href="https://example.com/a b">带空格的地址</a>，以及删除线 <del>旧内容</del>。</p>
+      </article>
+    </main>
+    <aside class="sidebar">
+      <h3>侧边栏</h3>
+      <p>这段侧边栏文字不应出现在正文里，尽管它也很长很长很长很长很长很长很长。</p>
+      <a href="/x">热门文章一</a><a href="/y">热门文章二</a>
+    </aside>
+  </div>
+  <section id="comments" class="comment">
+    <h3>评论区</h3>
+    <p>这是一条评论，内容十分充实但绝不应该被保存到正文里面去，哼。</p>
+  </section>
+  <footer>版权所有 © 2025 示例站点</footer>
+
+  <script src="../lib/markdown.js"></script>
+  <script src="../lib/extract.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var r = window.__obsClipExtract.extract({ selectionOnly: false, withSelection: true });
+      var out = document.createElement('pre');
+      out.id = 'test-output';
+      out.textContent = JSON.stringify(r, null, 2);
+      document.body.appendChild(out);
+    });
+  </script>
+</body>
+</html>

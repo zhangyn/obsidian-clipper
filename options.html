@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Obsidian 网页剪藏 - 设置</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <img src="icons/icon48.png" alt="" />
+      <div>
+        <h1>Obsidian 网页剪藏 · 设置</h1>
+        <p>把网页正文保存到你本地的 Obsidian Vault，数据全程不经过任何第三方服务器。</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1. 保存方式</h2>
+
+      <label class="mode-option">
+        <input type="radio" name="mode" value="rest" />
+        <div>
+          <strong>Local REST API（推荐）</strong>
+          <span>通过 Obsidian 的 <code>Local REST API</code> 社区插件直接写入 Vault。支持长文、追加、可静默保存并打开笔记。</span>
+        </div>
+      </label>
+      <label class="mode-option">
+        <input type="radio" name="mode" value="uri" />
+        <div>
+          <strong>obsidian:// 协议（免插件）</strong>
+          <span>无需安装 Obsidian 插件，通过 <code>obsidian://new</code> 唤起 Obsidian 创建笔记。弹窗保存时用剪贴板传递长文本，后台静默保存有长度限制。</span>
+        </div>
+      </label>
+
+      <div id="restFields" class="sub-card">
+        <div class="grid">
+          <div class="field">
+            <label for="protocol">协议</label>
+            <select id="protocol">
+              <option value="http">http（默认端口 27123）</option>
+              <option value="https">https（默认端口 27124，需信任自签证书）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="host">主机</label>
+            <input id="host" type="text" placeholder="127.0.0.1" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="port">端口</label>
+            <input id="port" type="number" min="1" max="65535" placeholder="27123" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="apiKey">API Key</label>
+          <div class="key-wrap">
+            <input id="apiKey" type="password" placeholder="在 Obsidian → 设置 → Local REST API 中复制 API Key" spellcheck="false" autocomplete="off" />
+            <button id="toggleKey" type="button" class="ghost-btn">显示</button>
+          </div>
+          <p class="hint">提示：Chrome 扩展请求自签 HTTPS 证书会失败，建议使用 <b>http</b> 的非加密端口（27123）。</p>
+        </div>
+        <div class="inline-actions">
+          <button id="testBtn" type="button" class="secondary">测试连接</button>
+          <span id="testResult" class="test-result"></span>
+        </div>
+      </div>
+
+      <div id="uriFields" class="sub-card">
+        <div class="field">
+          <label for="vault">Vault 名称（留空则使用最近打开的 Vault）</label>
+          <input id="vault" type="text" placeholder="例如 MyVault" spellcheck="false" autocomplete="off" />
+          <p class="hint">在 Obsidian 中打开任意笔记，查看 <code>obsidian://open?vault=...</code> 里的 vault 名称，或在设置 → 关于中查看仓库名。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. 默认保存位置与行为</h2>
+      <div class="grid two">
+        <div class="field">
+          <label for="folder">目标文件夹</label>
+          <input id="folder" type="text" placeholder="Clips" spellcheck="false" autocomplete="off" />
+          <p class="hint">相对于 Vault 根目录，留空表示根目录。不存在时会自动创建（REST 模式）。</p>
+        </div>
+        <div class="field">
+          <label for="tags">默认标签</label>
+          <input id="tags" type="text" placeholder="reading web" spellcheck="false" autocomplete="off" />
+          <p class="hint">空格或逗号分隔，写入 Frontmatter 的 tags。</p>
+        </div>
+      </div>
+
+      <div class="checks">
+        <label class="check"><input id="datePrefix" type="checkbox" /><span>文件名前加日期前缀（YYYY-MM-DD-）</span></label>
+        <label class="check rest-only"><input id="appendMode" type="checkbox" /><span>追加模式：同名笔记已存在时不覆盖，而是追加到末尾（仅 REST 模式）</span></label>
+        <label class="check rest-only"><input id="openAfterSave" type="checkbox" /><span>保存后在 Obsidian 中打开该笔记（仅 REST 模式）</span></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. 笔记内容模板</h2>
+      <div class="checks">
+        <label class="check"><input id="includeFrontmatter" type="checkbox" /><span>写入 YAML Frontmatter（title / source / created / tags 等）</span></label>
+        <label class="check"><input id="includeTitleHeading" type="checkbox" /><span>正文顶部写入一级标题（<code># 页面标题</code>）</span></label>
+        <label class="check"><input id="includeSourceLine" type="checkbox" /><span>写入来源信息行（来源链接、作者、发布时间）</span></label>
+        <label class="check"><input id="includeSelection" type="checkbox" /><span>页面存在选中文字时，默认一并保存到「选中内容」小节</span></label>
+        <label class="check"><input id="selectionOnlyDefault" type="checkbox" /><span>页面存在选中文字时，默认只保存选中内容</span></label>
+      </div>
+    </section>
+
+    <div class="save-bar">
+      <button id="saveBtn" class="primary">保存设置</button>
+      <button id="resetBtn" class="secondary">恢复默认</button>
+      <span id="saveResult" class="save-result"></span>
+    </div>
+
+    <section class="card help">
+      <h2>Local REST API 插件配置步骤</h2>
+      <ol>
+        <li>打开 Obsidian → 设置 → 第三方插件 → 关闭「安全模式」→ 浏览并安装 <code>Local REST API</code>（作者 coddingtonbear）→ 启用。</li>
+        <li>在插件设置页复制 <b>API Key</b>，粘贴到上方。</li>
+        <li>确认非加密 HTTP 端口（默认 <code>27123</code>）已启用（插件设置里的 "Enable Non-encrypted (HTTP) Server"）。</li>
+        <li>点击「测试连接」，看到「连接成功」即可使用。</li>
+      </ol>
+      <p class="hint">Obsidian 需要保持运行。所有数据只在本机 <code>127.0.0.1</code> 流转。</p>
+    </section>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>
