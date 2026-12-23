@@ -8,6 +8,8 @@ const DEFAULTS = {
   port: 27123,
   apiKey: '',
   folder: 'Clips',
+  attachmentFolder: 'Clips/_attachments',
+  localizeImages: true,
   tags: '',
   includeFrontmatter: true,
   includeTitleHeading: true,
@@ -223,12 +225,206 @@ function makeUriParams(o, relPath, extra) {
 
 const URI_CONTENT_LIMIT = 6000;
 
+/* ---------------- 图片本地化 ---------------- */
+
+const IMG_MAX_BYTES = 10 * 1024 * 1024;
+const IMG_TIMEOUT_MS = 10000;
+const IMG_CONCURRENCY = 4;
+
+function restoreImageTokens(text, images) {
+  let out = String(text || '');
+  if (!out || !Array.isArray(images)) return out;
+  for (const im of images) {
+    if (!im || !im.token || !out.includes(im.token)) continue;
+    out = out.split(im.token).join(im.markdown || imageMd(im.alt, im.url, im.title));
+  }
+  return out;
+}
+
+function imageMd(alt, link, title) {
+  const a = String(alt || '').replace(/[\n\r]+/g, ' ').replace(/[\[\]]/g, '').trim();
+  const t = String(title || '').replace(/\s+/g, ' ').trim();
+  return '![' + a + '](' + String(link || '').replace(/\)/g, '%29').replace(/ /g, '%20') + (t ? ' "' + t.replace(/"/g, '\\"') + '"' : '') + ')';
+}
+
+function relativeLink(fromDir, toPath) {
+  const from = normalizeFolder(fromDir).split('/').filter(Boolean);
+  const to = normalizeFolder(toPath).split('/').filter(Boolean);
+  const file = to.pop() || '';
+  let i = 0;
+  while (i < from.length && i < to.length && from[i] === to[i]) i++;
+  const parts = [];
+  for (let j = i; j < from.length; j++) parts.push('..');
+  for (let j = i; j < to.length; j++) parts.push(to[j]);
+  parts.push(file);
+  return parts.join('/');
+}
+
+function detectImageExt(buf, contentType) {
+  const b = new Uint8Array(buf);
+  const has = (off, str) => {
+    if (b.length < off + str.length) return false;
+    for (let i = 0; i < str.length; i++) if (b[off + i] !== str.charCodeAt(i)) return false;
+    return true;
+  };
+  if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (has(0, 'GIF8')) return 'gif';
+  if (has(0, 'RIFF') && has(8, 'WEBP')) return 'webp';
+  if (has(0, 'BM')) return 'bmp';
+  if (b.length >= 12 && has(4, 'ftyp') && (has(8, 'avif') || has(8, 'avis'))) return 'avif';
+  if (b.length >= 4 && b[0] === 0 && b[1] === 0 && b[2] === 1 && b[3] === 0) return 'ico';
+  const ct = String(contentType || '').toLowerCase();
+  if (ct.includes('svg')) return 'svg';
+  if (ct.startsWith('image/')) {
+    const map = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/jpg': 'jpg',
+      'image/gif': 'gif',
+      'image/webp': 'webp',
+      'image/bmp': 'bmp',
+      'image/avif': 'avif',
+      'image/x-icon': 'ico',
+      'image/vnd.microsoft.icon': 'ico',
+      'image/tiff': 'tif'
+    };
+    return map[ct] || '';
+  }
+  try {
+    const head = new TextDecoder().decode(b.slice(0, 512)).trimStart();
+    if (/^<(\?xml[^>]*>\s*)?<svg[\s>]/i.test(head)) return 'svg';
+  } catch (e) {}
+  return '';
+}
+
+async function imageHash12(buf) {
+  const d = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(d))
+    .slice(0, 6)
+    .map((x) => x.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function fetchImageBytes(url) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), IMG_TIMEOUT_MS) : null;
+  try {
+    const res = await fetch(url, ctrl ? { signal: ctrl.signal, redirect: 'follow' } : { redirect: 'follow' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const len = parseInt(res.headers.get('content-length') || '0', 10);
+    if (len && len > IMG_MAX_BYTES) throw new Error('图片过大');
+    const buf = await res.arrayBuffer();
+    if (!buf || !buf.byteLength) throw new Error('空响应');
+    if (buf.byteLength > IMG_MAX_BYTES) throw new Error('图片过大');
+    const ext = detectImageExt(buf, ct);
+    if (!ext) throw new Error('不是图片');
+    const mime = ct && ct.startsWith('image/') ? ct : 'image/' + (ext === 'jpg' ? 'jpeg' : ext === 'svg' ? 'svg+xml' : ext);
+    return { buf, ext, contentType: mime };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function restPutBinary(o, relPath, buf, contentType) {
+  const url = `${restBase(o)}/vault/${encodePath(relPath)}`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${o.apiKey}`,
+      'Content-Type': contentType || 'application/octet-stream'
+    },
+    body: buf
+  });
+  if (!res.ok) {
+    let body = '';
+    try {
+      body = await res.text();
+    } catch (e) {}
+    throw new Error(`附件保存失败：HTTP ${res.status}${body ? ' - ' + body.slice(0, 120) : ''}`);
+  }
+}
+
+async function localizeNoteImages(noteText, noteRelPath, images, settings) {
+  const stats = { total: 0, localized: 0, failed: 0 };
+  let text = String(noteText || '');
+  const list = (Array.isArray(images) ? images : []).filter((im) => im && im.token && text.includes(im.token));
+  if (!list.length) return { text, stats };
+  stats.total = list.length;
+
+  const attachFolder = normalizeFolder(
+    settings.attachmentFolder !== undefined && settings.attachmentFolder !== null ? settings.attachmentFolder : 'Clips/_attachments'
+  );
+  const noteDir = String(noteRelPath || '').split('/').slice(0, -1).join('/');
+  const byUrl = new Map();
+  const replacements = new Map();
+
+  const upload = (im) => {
+    const url = String(im.url || '');
+    if (!/^https?:\/\//i.test(url)) return Promise.resolve(null);
+    if (!byUrl.has(url)) {
+      byUrl.set(
+        url,
+        (async () => {
+          try {
+            const { buf, ext, contentType } = await fetchImageBytes(url);
+            const hash = await imageHash12(buf);
+            const attPath = (attachFolder ? attachFolder + '/' : '') + todayStr() + '/' + hash + '.' + ext;
+            await restPutBinary(settings, attPath, buf, contentType);
+            return attPath;
+          } catch (e) {
+            return null;
+          }
+        })()
+      );
+    }
+    return byUrl.get(url);
+  };
+
+  let idx = 0;
+  const workers = [];
+  for (let w = 0; w < Math.min(IMG_CONCURRENCY, list.length); w++) {
+    workers.push(
+      (async () => {
+        while (idx < list.length) {
+          const im = list[idx++];
+          const attPath = await upload(im);
+          if (attPath) {
+            replacements.set(im.token, imageMd(im.alt, relativeLink(noteDir, attPath), im.title));
+            stats.localized++;
+          } else {
+            replacements.set(im.token, im.markdown || imageMd(im.alt, im.url, im.title));
+            stats.failed++;
+          }
+        }
+      })()
+    );
+  }
+  await Promise.all(workers);
+
+  for (const im of list) {
+    const rep = replacements.get(im.token);
+    if (rep !== undefined) text = text.split(im.token).join(rep);
+  }
+  return { text, stats };
+}
+
 async function saveNote(payload, opts) {
   opts = opts || {};
   const stored = await getSettings();
   const settings = { ...stored, ...(payload.settings || {}) };
   const note = renderNote({ ...payload, settings });
   const mode = settings.mode;
+  const images = (payload.meta && payload.meta.images) || [];
+  let imageStats = null;
+  if (mode === 'rest' && settings.localizeImages && settings.apiKey) {
+    const localized = await localizeNoteImages(note.text, note.relPath, images, settings);
+    note.text = localized.text;
+    imageStats = localized.stats;
+  } else {
+    note.text = restoreImageTokens(note.text, images);
+  }
 
   if (mode === 'uri') {
     if (opts.clipboardSupported) {
@@ -263,7 +459,7 @@ async function saveNote(payload, opts) {
     } catch (e) {}
   }
 
-  return { ok: true, mode: 'rest', relPath: note.relPath, text: note.text, wordCount: note.wordCount };
+  return { ok: true, mode: 'rest', relPath: note.relPath, text: note.text, wordCount: note.wordCount, imageStats };
 }
 
 /* ---------------- 通知 ---------------- */
@@ -324,10 +520,12 @@ async function saveFromTab(tab, selectionOnly) {
 }
 
 function notifyResult(r) {
+  const st = r && r.imageStats;
+  const imgTip = st && st.total ? `\n图片：${st.localized}/${st.total} 已本地化` + (st.failed ? `，${st.failed} 张保留原链接` : '') : '';
   if (r && r.mode === 'uri') {
     notify('已发送到 Obsidian', '请在浏览器弹出的确认框中点击「打开 Obsidian」：\n' + r.relPath);
   } else {
-    notify('已保存到 Obsidian', r.relPath);
+    notify('已保存到 Obsidian', r.relPath + imgTip);
   }
 }
 
@@ -389,9 +587,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           sendResponse({ ok: true, settings: await getSettings(), defaults: DEFAULTS });
           break;
 
-        case 'render':
-          sendResponse({ ok: true, ...renderNote(msg.payload || {}) });
+        case 'render': {
+          const payload = msg.payload || {};
+          const rendered = renderNote(payload);
+          rendered.text = restoreImageTokens(rendered.text, (payload.meta && payload.meta.images) || []);
+          sendResponse({ ok: true, ...rendered });
           break;
+        }
 
         case 'save':
           sendResponse(await saveNote(msg.payload || {}, { clipboardSupported: !!msg.clipboardSupported }));

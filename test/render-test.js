@@ -6,14 +6,24 @@ const vm = require('vm');
 const assert = require('assert');
 
 const captured = [];
+const PNG_BYTES = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex'
+);
 const server = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
-    captured.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+    captured.push({ method: req.method, url: req.url, auth: req.headers.authorization, contentType: req.headers['content-type'], body });
     if (req.url === '/vault/' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify([{ path: 'a.md' }, { path: 'b.md' }]));
+    } else if (req.url === '/img/pic.png' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': PNG_BYTES.length });
+      res.end(PNG_BYTES);
+    } else if (req.method === 'GET') {
+      res.writeHead(404, { 'Content-Type': 'text/html' });
+      res.end('<html>not found</html>');
     } else {
       res.writeHead(204);
       res.end();
@@ -48,7 +58,10 @@ const ctx = {
   Promise,
   Date,
   Math,
-  JSON
+  JSON,
+  crypto: globalThis.crypto,
+  AbortController: globalThis.AbortController,
+  TextDecoder: globalThis.TextDecoder
 };
 vm.createContext(ctx);
 const code = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
@@ -173,6 +186,64 @@ const meta = {
   assert.ok(selNote.text.includes('> 只保存这段'));
   assert.ok(!selNote.text.includes('不应出现'), 'selectionOnly excludes article body');
   console.log('selectionOnly ok');
+
+  // 7. 图片本地化：下载 → PUT 哈希附件 → 笔记链接改写为相对路径
+  captured.length = 0;
+  const imgToken = '\u0003IMG0\u0003';
+  const imgUrl = `http://127.0.0.1:${port}/img/pic.png`;
+  const imgSettings = { ...settings, datePrefix: false, localizeImages: true, attachmentFolder: 'Clips/_attachments' };
+  const imgRes = await ctx.saveNote({
+    meta: { ...meta, images: [{ token: imgToken, url: imgUrl, alt: '示例图片', title: '', markdown: '![示例图片](' + imgUrl + ')' }] },
+    markdown: '前文\n\n' + imgToken + '\n\n后文',
+    selection: '', title: meta.title, fileName: 'img-note', folder: 'Clips/Web', tags: '',
+    selectionOnly: false, includeSelection: false, settings: imgSettings
+  }, {});
+  const imgGet = captured.find((r) => r.method === 'GET' && r.url === '/img/pic.png');
+  assert.ok(imgGet, 'GET image: ' + captured.map((r) => r.method + ' ' + r.url).join(', '));
+  const attPut = captured.find((r) => r.method === 'PUT' && /^\/vault\/Clips\/_attachments\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{12}\.png$/.test(r.url));
+  assert.ok(attPut, 'attachment PUT: ' + captured.map((r) => r.method + ' ' + r.url).join(', '));
+  assert.strictEqual(attPut.auth, 'Bearer test-key');
+  assert.strictEqual(attPut.contentType, 'image/png');
+  const imgNotePut = captured.find((r) => r.method === 'PUT' && /\/img-note\.md$/.test(r.url));
+  assert.ok(imgNotePut, 'note PUT');
+  const attRel = decodeURIComponent(attPut.url).replace(/^\/vault\/Clips\//, '');
+  assert.ok(imgNotePut.body.includes('![示例图片](../' + attRel + ')'), 'relative link: ' + imgNotePut.body);
+  assert.ok(!imgNotePut.body.includes('\u0003'), 'token replaced');
+  assert.deepStrictEqual({ ...imgRes.imageStats }, { total: 1, localized: 1, failed: 0 });
+  console.log('image localize ok:', attRel, '→ ../' + attRel);
+
+  // 8. 图片下载失败（404 返回 HTML）→ 保留原 URL，不影响笔记保存
+  captured.length = 0;
+  const badToken = '\u0003IMG0\u0003';
+  const badUrl = `http://127.0.0.1:${port}/img/missing.png`;
+  const badRes = await ctx.saveNote({
+    meta: { ...meta, images: [{ token: badToken, url: badUrl, alt: '缺失图', title: '', markdown: '![缺失图](' + badUrl + ')' }] },
+    markdown: '图：' + badToken,
+    selection: '', title: meta.title, fileName: 'bad-note', folder: 'Clips/Web', tags: '',
+    selectionOnly: false, includeSelection: false, settings: imgSettings
+  }, {});
+  const badNotePut = captured.find((r) => r.method === 'PUT' && /\/bad-note\.md$/.test(r.url));
+  assert.ok(badNotePut, 'bad note PUT');
+  assert.ok(badNotePut.body.includes('![缺失图](' + badUrl + ')'), 'fallback keeps remote URL: ' + badNotePut.body);
+  assert.strictEqual(captured.filter((r) => r.method === 'PUT' && r.url.startsWith('/vault/Clips/_attachments/')).length, 0);
+  assert.deepStrictEqual({ ...badRes.imageStats }, { total: 1, localized: 0, failed: 1 });
+  console.log('image failure fallback ok');
+
+  // 9. 关闭本地化 / render 不长出 token：还原为远端 URL
+  const rawText = '图：' + imgToken;
+  const restored = ctx.restoreImageTokens(rawText, [{ token: imgToken, url: imgUrl, alt: '示例图片', title: '', markdown: '![示例图片](' + imgUrl + ')' }]);
+  assert.strictEqual(restored, '图：![示例图片](' + imgUrl + ')');
+  const plainSettings = { ...imgSettings, localizeImages: false };
+  captured.length = 0;
+  await ctx.saveNote({
+    meta: { ...meta, images: [{ token: imgToken, url: imgUrl, alt: '示例图片', title: '', markdown: '![示例图片](' + imgUrl + ')' }] },
+    markdown: '图：' + imgToken,
+    selection: '', title: meta.title, fileName: 'plain-note', folder: 'Clips/Web', tags: '',
+    selectionOnly: false, includeSelection: false, settings: plainSettings
+  }, {});
+  assert.strictEqual(captured.length, 1, 'no image download when disabled');
+  assert.ok(captured[0].body.includes('![示例图片](' + imgUrl + ')'), 'remote URL kept when disabled');
+  console.log('localize disabled ok');
 
   server.close();
   console.log('\nAll render/save tests passed.');

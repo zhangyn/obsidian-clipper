@@ -4,6 +4,7 @@
 
 - 自动提取正文（去除导航、侧边栏、评论、广告等干扰）
 - 转成干净的 Markdown（标题、列表、代码块、表格、引用、图片、链接）
+- **图片本地化**：下载正文图片到 Vault 附件目录（默认 `Clips/_attachments`，可自定义），按内容 SHA-256 哈希命名去重，笔记里的图片链接自动改写为相对路径；下载失败（防盗链 / 超大 / 非图片）时自动保留原 URL，不影响笔记保存
 - 自动写入 YAML Frontmatter（标题、来源、作者、发布时间、标签）
 - 支持两种保存通道：
   1. **Local REST API（推荐）**：直接写入 Vault，支持长文 / 追加 / 指定文件夹，可静默保存
@@ -111,6 +112,8 @@ tags:
 | API Key | — | Local REST API 插件提供 |
 | Vault 名称 | 留空 | 仅 URI 模式使用 |
 | 目标文件夹 | `Clips` | 相对 Vault 根目录，自动创建 |
+| 附件目录 | `Clips/_attachments` | 下载图片的保存位置，相对 Vault 根目录，留空表示根目录；按保存当天日期建子目录（`YYYY-MM-DD/`） |
+| 下载图片到本地 | 开 | REST 模式下把正文图片下载到附件目录并改写为相对路径；URI 模式固定保留原链接 |
 | 默认标签 | 空 | 空格 / 逗号分隔 |
 | 文件名日期前缀 | 关 | 文件名前加 `YYYY-MM-DD-` |
 | 追加模式 | 关 | 同名笔记末尾追加（仅 REST） |
@@ -141,8 +144,8 @@ obsidian-clipper/
 
 ```bash
 node tools/make-icons.js     # 重新生成图标
-node test/render-test.js     # 模板渲染 / REST PUT / POST 追加 / URI 编码 逻辑测试
-node test/e2e.js             # 真实 Chromium 加载扩展的端到端测试
+node test/render-test.js     # 模板渲染 / REST PUT / POST 追加 / URI 编码 / 图片本地化（下载、哈希命名、失败回退）逻辑测试
+node test/e2e.js             # 真实 Chromium 加载扩展的端到端测试（可用 E2E_CHROME 指定本机 Chromium）
 ```
 
 端到端测试使用 Playwright 自带的 Chromium（`chrome://` 官方 Chrome 137+ 已移除 `--load-extension` 支持，扩展需要从扩展页面加载或使用 Chromium）。
@@ -153,6 +156,6 @@ node test/e2e.js             # 真实 Chromium 加载扩展的端到端测试
 - **HTTP 401**：API Key 填错，重新从插件设置页复制。
 - **提示页面不支持**：`chrome://`、Chrome 应用商店等受限页面无法注入脚本，请切换到普通网页。
 - **文件名里的非法字符**：`\ / : * ? " < > | # ^ [ ]` 会被替换为空格，过长会被截断到 100 字符。
-- **图片/链接**：保存为原始绝对 URL，不会下载图片到本地；离线阅读需要配合 Obsidian 的本地化插件（如 Local Images Plus）。
+- **图片**：REST 模式默认会把正文图片下载到「附件目录」（默认 `Clips/_attachments`），按保存当天日期建子目录（`YYYY-MM-DD/`），文件名取内容 SHA-256 前 12 位 + 扩展名（如 `2026-12-23/ebf4f635a17d.png`），同名图片自动去重，笔记里写成从当前笔记出发的相对路径（如 `Clips/Web/xxx.md` → `../_attachments/2026-12-23/ebf4f635a17d.png`）。单张上限 10MB、超时 10s；防盗链 / 需登录 / 404 / `blob:` 图片会保留原 URL 并在保存结果里统计失败数量。弹窗内的「复制 Markdown」和 `obsidian://` 模式不会下载图片，仍写原始 URL。
 - **单页应用 / 懒加载**：在页面内容加载完成后打开弹窗即可；脚本提取的是当前 DOM 的已渲染内容。
 - **「要打开 Obsidian 吗？」确认框一闪而过**：请使用最新版本（弹窗不再自动关闭）；如果勾选了「始终允许」后仍无法唤起 Obsidian，请确认系统里已安装 Obsidian 并至少手动打开过一次。

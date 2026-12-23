@@ -6,7 +6,20 @@ const fs = require('fs');
 const os = require('os');
 const http = require('http');
 const assert = require('assert');
-const { chromium } = require('D:/env/node/node-v24.11.1-win-x64/node_modules/@playwright/mcp/node_modules/playwright');
+function loadPlaywright() {
+  const candidates = [
+    'playwright',
+    'D:/env/node/node-v24.11.1-win-x64/node_modules/@playwright/mcp/node_modules/playwright',
+    'C:/Users/zyn/AppData/Roaming/npm/node_modules/@playwright/cli/node_modules/playwright'
+  ];
+  for (const c of candidates) {
+    try {
+      return require(c);
+    } catch (e) {}
+  }
+  throw new Error('找不到 playwright，请先安装（npm i playwright 或使用全局 Playwright CLI 自带的）');
+}
+const { chromium } = loadPlaywright();
 
 const ROOT = path.join(__dirname, '..');
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -28,7 +41,14 @@ function startFakeObsidian() {
           res.end('Unauthorized');
           return;
         }
-        saved.push({ method: req.method, url: req.url, body, auth: req.headers.authorization });
+        saved.push({
+          method: req.method,
+          url: req.url,
+          body,
+          auth: req.headers.authorization,
+          contentType: req.headers['content-type'],
+          attachment: !/\.md$/i.test(decodeURIComponent(req.url.split('?')[0]))
+        });
         res.writeHead(204);
         res.end();
       });
@@ -63,8 +83,8 @@ function startStatic() {
   const articleUrl = `http://127.0.0.1:${staticPort}/test/sample.html`;
 
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'obs-clip-e2e-'));
-  const context = await chromium.launchPersistentContext(userDir, {
-    channel: 'chromium',
+  // 可通过环境变量 E2E_CHROME 指定本地 Chromium/Chrome 可执行文件（Playwright 自带版本不匹配时用）
+  const launchOpts = {
     headless: true,
     args: [
       `--disable-extensions-except=${ROOT}`,
@@ -72,7 +92,10 @@ function startStatic() {
       '--no-sandbox',
       '--no-first-run'
     ]
-  });
+  };
+  if (process.env.E2E_CHROME) launchOpts.executablePath = process.env.E2E_CHROME;
+  else launchOpts.channel = 'chromium';
+  const context = await chromium.launchPersistentContext(userDir, launchOpts);
 
   try {
     let [sw] = context.serviceWorkers();
@@ -123,10 +146,19 @@ function startStatic() {
         return { error: e.message || String(e) };
       }
     }, tabInfo.id);
+    const noteSaves = () => saved.filter((s) => !s.attachment);
+    const attSaves = () => saved.filter((s) => s.attachment);
     console.log('saveFromTab ->', JSON.stringify(saveRes).slice(0, 300));
     assert.ok(saveRes && saveRes.ok, 'saveFromTab ok: ' + JSON.stringify(saveRes));
-    assert.strictEqual(saved.length, 1, 'one PUT received');
-    const put = saved[0];
+    assert.strictEqual(noteSaves().length, 1, 'one note PUT received');
+    assert.strictEqual(attSaves().length, 1, 'one attachment PUT received: ' + saved.map((s) => s.method + ' ' + s.url).join(', '));
+    const att = attSaves()[0];
+    console.log('attachment PUT', att.method, decodeURIComponent(att.url), att.contentType);
+    assert.strictEqual(att.method, 'PUT');
+    assert.strictEqual(att.auth, 'Bearer e2e-key');
+    assert.ok(/^\/vault\/Clips\/_attachments\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{12}\.png$/.test(att.url), 'attachment url: ' + att.url);
+    assert.ok(/^image\/png/.test(att.contentType || ''), 'attachment content-type: ' + att.contentType);
+    const put = noteSaves()[0];
     console.log('PUT', put.method, decodeURIComponent(put.url));
     assert.strictEqual(put.method, 'PUT');
     assert.ok(put.url.startsWith('/vault/Clips/Web/') && put.url.endsWith('.md'));
@@ -135,7 +167,9 @@ function startStatic() {
     assert.ok(put.body.includes('source: "http://127.0.0.1:'));
     assert.ok(put.body.includes('# 测试文章标题'));
     assert.ok(put.body.includes('**加粗文字**'));
-    assert.ok(put.body.includes('![示例图片]('));
+    assert.ok(put.body.includes('![示例图片](assets/') === false);
+    const attRel = decodeURIComponent(att.url).replace(/^\/vault\/Clips\//, '');
+    assert.ok(put.body.includes('![示例图片](../' + attRel + ')'), 'local image link: ' + put.body.slice(0, 400));
     assert.ok(put.body.includes('| 名称 | 说明 |'));
     assert.ok(!put.body.includes('侧边栏文章'), 'sidebar excluded');
     assert.ok(!put.body.includes('评论区'), 'comments excluded');
@@ -153,7 +187,7 @@ function startStatic() {
     assert.ok(errors.length === 0, 'popup errors: ' + errors.join('\n'));
 
     // 4b. 模拟真实 action 弹窗环境：让 popup 的 tabs.query 返回文章页，验证完整提取+保存流程
-    const savedBefore = saved.length;
+    const savedBefore = noteSaves().length;
     const popup2 = await context.newPage();
     const p2errors = [];
     popup2.on('pageerror', (e) => p2errors.push(String(e)));
@@ -194,10 +228,11 @@ function startStatic() {
     const statusText = await popup2.textContent('#status');
     console.log('popup save status:', statusText);
     assert.ok(statusText.includes('已保存到 Obsidian'), statusText);
-    assert.strictEqual(saved.length, savedBefore + 1, 'popup triggered one PUT');
-    const put2 = saved[saved.length - 1];
+    assert.strictEqual(noteSaves().length, savedBefore + 1, 'popup triggered one PUT');
+    const put2 = noteSaves()[noteSaves().length - 1];
     assert.ok(put2.body.includes('# 测试文章标题'));
     assert.ok(put2.body.includes('**加粗文字**'));
+    assert.ok(put2.body.includes('![示例图片](../' + attRel + ')'), 'popup save uses local image');
     console.log('popup save PUT ok');
 
     // 4c. 仅保存选中文字（右键菜单「保存选中文字到 Obsidian」同一路径）
@@ -209,7 +244,7 @@ function startStatic() {
       sel.removeAllRanges();
       sel.addRange(range);
     });
-    const countBeforeSel = saved.length;
+    const countBeforeSel = noteSaves().length;
     const selRes = await sw.evaluate(async (tabId) => {
       try {
         const tab = await chrome.tabs.get(tabId);
@@ -220,8 +255,8 @@ function startStatic() {
     }, tabInfo.id);
     console.log('selection save ->', JSON.stringify(selRes).slice(0, 200));
     assert.ok(selRes && selRes.ok, 'selection save ok: ' + JSON.stringify(selRes));
-    assert.strictEqual(saved.length, countBeforeSel + 1);
-    const selPut = saved[saved.length - 1];
+    assert.strictEqual(noteSaves().length, countBeforeSel + 1);
+    const selPut = noteSaves()[noteSaves().length - 1];
     assert.ok(selPut.body.includes('> 这是第一段正文，包含加粗文字'), 'selection quoted');
     assert.ok(!selPut.body.includes('## 二级标题'), 'selectionOnly excludes article body');
     console.log('selectionOnly PUT ok');
@@ -236,6 +271,8 @@ function startStatic() {
     assert.strictEqual(mode, 'rest');
     const folder = await opt.inputValue('#folder');
     assert.strictEqual(folder, 'Clips/Web');
+    assert.strictEqual(await opt.inputValue('#attachmentFolder'), 'Clips/_attachments');
+    assert.strictEqual(await opt.isChecked('#localizeImages'), true);
     await opt.click('#testBtn');
     await opt.waitForTimeout(800);
     const testText = await opt.textContent('#testResult');
@@ -250,6 +287,10 @@ function startStatic() {
     const stored = await sw.evaluate(() => chrome.storage.local.get('folder'));
     assert.strictEqual(stored.folder, 'Clips/New');
     console.log('options saved folder =', stored.folder);
+    const attFolder = await sw.evaluate(() => chrome.storage.local.get('attachmentFolder'));
+    assert.strictEqual(attFolder.attachmentFolder, 'Clips/_attachments');
+    const localize = await sw.evaluate(() => chrome.storage.local.get('localizeImages'));
+    assert.strictEqual(localize.localizeImages, true);
 
     console.log('\nE2E PASSED ✔');
   } finally {

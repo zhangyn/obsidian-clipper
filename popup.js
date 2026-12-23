@@ -78,6 +78,16 @@ function currentSelectionMode() {
   };
 }
 
+function restoreImageTokens(text, images) {
+  let out = String(text || '');
+  if (!out || !Array.isArray(images)) return out;
+  for (const im of images) {
+    if (!im || !im.token || !out.includes(im.token)) continue;
+    out = out.split(im.token).join(im.markdown || `![${im.alt || ''}](${im.url || ''})`);
+  }
+  return out;
+}
+
 function refreshPreview() {
   if (!extractData) return;
   const mode = currentSelectionMode();
@@ -85,7 +95,7 @@ function refreshPreview() {
   if (mode.selectionOnly) {
     text = extractData.selection || '';
   } else {
-    text = extractData.markdown || '';
+    text = restoreImageTokens(extractData.markdown || '', extractData.images);
   }
   if (!text) {
     currentPreview = '';
@@ -204,7 +214,12 @@ async function doSave() {
       return;
     }
 
-    setStatus('ok', '已保存到 Obsidian：' + res.relPath);
+    const imgTip =
+      res.imageStats && res.imageStats.total
+        ? `\n图片：${res.imageStats.localized}/${res.imageStats.total} 张已下载到本地` +
+          (res.imageStats.failed ? `，${res.imageStats.failed} 张失败已保留原链接` : '')
+        : '';
+    setStatus('ok', '已保存到 Obsidian：' + res.relPath + imgTip);
     btn.disabled = false;
   } catch (e) {
     setStatus('err', e.message || String(e));
