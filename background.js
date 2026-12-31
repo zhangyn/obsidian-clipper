@@ -8,6 +8,7 @@ const DEFAULTS = {
   port: 27123,
   apiKey: '',
   folder: 'Clips',
+  dateSubfolder: true,       // 笔记按保存当天日期建子目录：Clips/2026-12-31/xxx.md
   attachmentFolder: 'Clips/_attachments',
   localizeImages: true,
   tags: '',
@@ -91,7 +92,9 @@ function renderNote(payload) {
   const o = { ...(payload.settings || {}) };
   const meta = payload.meta || {};
   const title = String(payload.title || meta.title || '未命名笔记').replace(/\s+/g, ' ').trim() || '未命名笔记';
-  const folder = normalizeFolder(payload.folder !== undefined && payload.folder !== null ? payload.folder : o.folder);
+  const baseFolder = normalizeFolder(payload.folder !== undefined && payload.folder !== null ? payload.folder : o.folder);
+  const useDateSubfolder = payload.dateSubfolder !== undefined ? !!payload.dateSubfolder : o.dateSubfolder !== false;
+  const folder = useDateSubfolder ? normalizeFolder((baseFolder ? baseFolder + '/' : '') + todayStr()) : baseFolder;
   const tags = normalizeTags(payload.tags !== undefined && payload.tags !== null ? payload.tags : o.tags);
 
   let fileName = String(payload.fileName || '').trim();

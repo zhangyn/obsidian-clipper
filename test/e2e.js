@@ -169,7 +169,7 @@ function startStatic() {
     assert.ok(put.body.includes('**加粗文字**'));
     assert.ok(put.body.includes('![示例图片](assets/') === false);
     const attRel = decodeURIComponent(att.url).replace(/^\/vault\/Clips\//, '');
-    assert.ok(put.body.includes('![示例图片](../' + attRel + ')'), 'local image link: ' + put.body.slice(0, 400));
+    assert.ok(put.body.includes('![示例图片](../../' + attRel + ')'), 'local image link: ' + put.body.slice(0, 400));
     assert.ok(put.body.includes('| 名称 | 说明 |'));
     assert.ok(!put.body.includes('侧边栏文章'), 'sidebar excluded');
     assert.ok(!put.body.includes('评论区'), 'comments excluded');

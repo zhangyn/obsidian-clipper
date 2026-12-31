@@ -110,7 +110,7 @@ const meta = {
   console.log('--- relPath ---\n' + note.relPath);
   console.log('--- text ---\n' + note.text);
 
-  assert.ok(/^Clips\/Web\/\d{4}-\d{2}-\d{2}-测试文章标题 含特殊字符 A\.md$/.test(note.relPath), 'relPath: ' + note.relPath);
+  assert.ok(/^Clips\/Web\/\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}-测试文章标题 含特殊字符 A\.md$/.test(note.relPath), 'relPath: ' + note.relPath);
   assert.ok(note.text.startsWith('---\n'), 'frontmatter start');
   assert.ok(note.text.includes('title: "测试文章标题 / 含特殊字符: A?"'));
   assert.ok(note.text.includes('source: "https://example.com/posts/2025/demo.html"'));
@@ -119,6 +119,22 @@ const meta = {
   assert.ok(note.text.includes('> 来源：[示例站点](https://example.com/posts/2025/demo.html) · 作者：张三 · 发布：2025-03-08T10:00:00+08:00'));
   assert.ok(note.text.includes('## 选中内容\n\n> 选中的第一行\n> 选中的第二行'));
   assert.ok(note.text.includes('## 小标题\n\n正文段落。'));
+
+  // 1b. dateSubfolder=false 时退回到不建日期子目录
+  const flatNote = ctx.renderNote({
+    meta,
+    markdown: '正文段落。',
+    selection: '',
+    title: meta.title,
+    fileName: '',
+    folder: 'Clips/Web',
+    tags: '',
+    selectionOnly: false,
+    includeSelection: false,
+    settings: { ...settings, datePrefix: false, dateSubfolder: false }
+  });
+  assert.strictEqual(flatNote.relPath, 'Clips/Web/测试文章标题 含特殊字符 A.md', 'flat relPath: ' + flatNote.relPath);
+  console.log('dateSubfolder=false ok:', flatNote.relPath);
 
   // 2. REST 保存（PUT）
   const res = await ctx.saveNote({
@@ -164,7 +180,7 @@ const meta = {
   }, { clipboardSupported: true });
   assert.strictEqual(uriRes.mode, 'uri');
   assert.strictEqual(uriRes.useClipboard, true);
-  assert.ok(/^obsidian:\/\/new\?vault=My%20Vault&file=Clips%2F\d{4}-\d{2}-\d{2}-uri-note\.md&clipboard=true$/.test(uriRes.uri), uriRes.uri);
+  assert.ok(/^obsidian:\/\/new\?vault=My%20Vault&file=Clips%2F\d{4}-\d{2}-\d{2}%2F\d{4}-\d{2}-\d{2}-uri-note\.md&clipboard=true$/.test(uriRes.uri), uriRes.uri);
   console.log('URI (clipboard) ok:', uriRes.uri);
 
   // 5. URI 模式（内联内容）
@@ -174,7 +190,7 @@ const meta = {
     settings: { ...settings, mode: 'uri', vault: '' }
   }, { clipboardSupported: false });
   assert.strictEqual(uriRes2.useClipboard, false);
-  assert.ok(/^obsidian:\/\/new\?file=Clips%2F\d{4}-\d{2}-\d{2}-uri-note\.md&content=/.test(uriRes2.uri), uriRes2.uri);
+  assert.ok(/^obsidian:\/\/new\?file=Clips%2F\d{4}-\d{2}-\d{2}%2F\d{4}-\d{2}-\d{2}-uri-note\.md&content=/.test(uriRes2.uri), uriRes2.uri);
   assert.ok(uriRes2.uri.includes('%23%20%E6%B5%8B%E8%AF%95'), 'content encoded');
   console.log('URI (inline) ok, length =', uriRes2.uri.length);
 
@@ -207,10 +223,10 @@ const meta = {
   const imgNotePut = captured.find((r) => r.method === 'PUT' && /\/img-note\.md$/.test(r.url));
   assert.ok(imgNotePut, 'note PUT');
   const attRel = decodeURIComponent(attPut.url).replace(/^\/vault\/Clips\//, '');
-  assert.ok(imgNotePut.body.includes('![示例图片](../' + attRel + ')'), 'relative link: ' + imgNotePut.body);
+  assert.ok(imgNotePut.body.includes('![示例图片](../../' + attRel + ')'), 'relative link: ' + imgNotePut.body);
   assert.ok(!imgNotePut.body.includes('\u0003'), 'token replaced');
   assert.deepStrictEqual({ ...imgRes.imageStats }, { total: 1, localized: 1, failed: 0 });
-  console.log('image localize ok:', attRel, '→ ../' + attRel);
+  console.log('image localize ok:', attRel, '→ ../../' + attRel);
 
   // 8. 图片下载失败（404 返回 HTML）→ 保留原 URL，不影响笔记保存
   captured.length = 0;

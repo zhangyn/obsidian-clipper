@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const TEXT_KEYS = ['vault', 'protocol', 'host', 'port', 'apiKey', 'folder', 'attachmentFolder', 'tags'];
 const BOOL_KEYS = [
   'includeFrontmatter', 'includeTitleHeading', 'includeSourceLine',
-  'includeSelection', 'selectionOnlyDefault', 'datePrefix', 'appendMode', 'openAfterSave', 'localizeImages'
+  'includeSelection', 'selectionOnlyDefault', 'datePrefix', 'dateSubfolder', 'appendMode', 'openAfterSave', 'localizeImages'
 ];
 let defaults = null;
 
